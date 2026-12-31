@@ -1,15 +1,15 @@
 // R5 · 图片导入主干（M1-7）—— 拖拽 / 粘贴 / 菜单 三条入口汇入同一管线
 // 流程：校验 → 落盘到项目图片目录（Rust import_image*）→ 由文件名生成 slug →
-//       计算相对当前 .tex 目录的路径 → 组装 figure 片段 → 插入编辑器并选中空 caption。
+//       计算相对主文件 目录的路径 → 组装 figure 片段 → 插入编辑器并选中空 caption。
 // 图片二进制落盘与路径解析都在 Rust 侧完成；前端只拼源码块。
 import { projectApi } from "@/ipc/invoke";
 import type { ImportImageResult } from "@/types";
-import { EXT_IMG, extOf, notify, parentOf, useProjectStore } from "@/project/useProject";
+import { EXT_IMG, extOf, notify, useProjectStore } from "@/project/useProject";
 import { useBuffersStore } from "@/editor/useBuffers";
 import { getActiveView } from "@/editor/activeView";
 import { insertSnippetSelect } from "@/core/moduleRegistry";
-import { buildFigure } from "@/core/latexTemplates";
-import { joinAbs, relativePath, slugify } from "./pathUtils";
+import { buildFigure, type FigureParts } from "@/core/latexTemplates";
+import { graphicsBaseDir, joinAbs, relativePath, slugify } from "./pathUtils";
 import { useFigureStore } from "@/modules/figure/figureStore";
 import { useAppStore } from "@/core/store";
 import type { FigureCellSource } from "@/types/figure";
@@ -18,7 +18,7 @@ import type { FigureCellSource } from "@/types/figure";
 const DEFAULT_IMAGE_DIR = "figures";
 
 /** 校验上下文：未打开项目 / 无活动 .tex / 取不到图片目录则提示并返回 null */
-export function precheck(): { root: string; imageDir: string; texDir: string } | null {
+export function precheck(): { root: string; imageDir: string; texDir: string; activePath: string } | null {
   const project = useProjectStore.getState();
   const root = project.root;
   if (!root) {
@@ -31,7 +31,7 @@ export function precheck(): { root: string; imageDir: string; texDir: string } |
     return null;
   }
   const imageDir = project.tree?.imageDir?.trim() || DEFAULT_IMAGE_DIR;
-  return { root, imageDir, texDir: parentOf(activePath) };
+  return { root, imageDir, activePath, texDir: graphicsBaseDir(root, project.tree?.mainFile) };
 }
 
 /** 文件对象是否为图片（按扩展名或 MIME 判断） */
@@ -41,7 +41,7 @@ export function isImageFile(f: File): boolean {
 }
 
 /** MIME / UTI 字符串 → 落盘扩展名（覆盖 macOS `public.png` 之类写法） */
-function extFromMime(s: string): string {
+export function extFromMime(s: string): string {
   const t = s.toLowerCase();
   if (/jpe?g/.test(t)) return "jpg";
   if (/png/.test(t)) return "png";
@@ -102,13 +102,23 @@ export function buildFigureSnippet(relPath: string, slug: string, labelPrefix = 
 }
 
 /** 把落盘结果组装成 figure 片段并插入编辑器（光标落于空 caption 内） */
-function finalize(results: ImportImageResult[], texDir: string, root: string): void {
+type ImageContext = NonNullable<ReturnType<typeof precheck>>;
+export type PasteOptions = Pick<FigureParts, "width" | "placement" | "caption"> & { fileName: string; label?: string };
+
+function finalize(results: ImportImageResult[], ctx: ImageContext, options?: PasteOptions): void {
+  const { root, texDir, activePath } = ctx;
   if (results.length === 0) return;
-  const snippets = results.map((r) =>
-    // 用前端同源 root + Rust 算好的「相对项目根」路径重建绝对路径，避免直接比对
-    // 跨进程返回的 absPath（Mac 上大小写/NFD/符号链接表示差异会多出 ../）
-    buildFigureSnippet(relativePath(texDir, joinAbs(root, r.relRootPath)), slugify(r.fileName)),
-  );
+  if (useProjectStore.getState().root !== root || useBuffersStore.getState().activePath !== activePath) {
+    notify("图片已保存，目标文档已切换，未插入源码", "err");
+    return;
+  }
+  const snippets = results.map((r) => {
+    const path = relativePath(texDir, joinAbs(root, r.relRootPath));
+    const slug = slugify(r.fileName);
+    return options
+      ? buildFigure({ ...options, path, label: options.label || `fig:${slug}` })
+      : buildFigureSnippet(path, slug);
+  });
   const combined = snippets.join("\n\n");
 
   // 选中空 caption 的内容位置（\caption{ 之后、} 之前）
@@ -157,8 +167,7 @@ function importToCanvas(sources: FigureCellSource[]): void {
 }
 
 /** 拖拽 / 粘贴入口：直接拿到 File 对象 */
-export async function importAndInsert(files: File[]): Promise<void> {
-  const ctx = precheck();
+export async function importAndInsert(files: File[], options?: PasteOptions, ctx = precheck()): Promise<void> {
   if (!ctx) return;
   const imgs = files.filter(isImageFile);
   if (imgs.length === 0) {
@@ -176,12 +185,12 @@ export async function importAndInsert(files: File[]): Promise<void> {
   for (const f of imgs) {
     try {
       const bytes = new Uint8Array(await f.arrayBuffer());
-      results.push(await projectApi.importImage(ctx.root, ctx.imageDir, f.name, bytes));
+      results.push(await projectApi.importImage(ctx.root, ctx.imageDir, options?.fileName ?? f.name, bytes));
     } catch (e) {
       notify(`导入「${f.name}」失败：${String(e)}`, "err");
     }
   }
-  finalize(results, ctx.texDir, ctx.root);
+  finalize(results, ctx, options);
 }
 
 /** 菜单选图入口：openFileDialog 返回磁盘路径 */
@@ -204,5 +213,5 @@ export async function importImageFromPaths(paths: string[]): Promise<void> {
       notify(`导入「${p}」失败：${String(e)}`, "err");
     }
   }
-  finalize(results, ctx.texDir, ctx.root);
+  finalize(results, ctx);
 }

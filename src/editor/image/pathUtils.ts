@@ -51,3 +51,8 @@ export function slugify(fileName: string): string {
     .replace(/^-+|-+$/g, "")
     .replace(/[A-Z]/g, (c) => c.toLowerCase()); // 仅小写 ASCII，保留非 ASCII
 }
+
+/** TeX resolves graphics from the compilation entry directory. */
+export function graphicsBaseDir(root: string, mainFile?: string): string {
+  return mainFile ? mainFile.slice(0, Math.max(mainFile.lastIndexOf("/"), mainFile.lastIndexOf("\\")) + 1) : root;
+}

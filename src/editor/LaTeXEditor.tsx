@@ -39,7 +39,8 @@ import {
   duplicateKeyLinter,
   missingCiteLinter,
 } from "@/modules/reference/lint";
-import { importAndInsert, imagesFromDataTransfer } from "./image/importImage";
+import { PasteImageDialog } from "./image/PasteImageDialog";
+import { precheck, importAndInsert, imagesFromDataTransfer } from "./image/importImage";
 import { inputPathAutoTrigger, inputPathCompletionSource, notInsideInputBraces } from "./inputComplete";
 import {
   inputJumpAtCursor,
@@ -301,6 +302,10 @@ export const LaTeXEditor = forwardRef<LaTeXEditorHandle, LaTeXEditorProps>(
     // M1-17：LaTeX 语法高亮配色（数据驱动；设置页「外观与保存 → 语法高亮」编辑，即时预览）
     const latexGroups = useSettingsStore((s) => s.settings.highlight.latex);
     // N1：主题 CSS 变量变化时重建高亮（同一 mode 下换风格也要重算；不改 JSX 结构）
+    const [pasteImage, setPasteImage] = useState<{
+      file: File;
+      ctx: NonNullable<ReturnType<typeof precheck>>;
+    } | null>(null);
     const [themeRevision, setThemeRevision] = useState(0);
     useEffect(() => onThemeChange(() => setThemeRevision((n) => n + 1)), []);
     // Ctrl+滚轮缩放字号（M0-14a 用户追加）
@@ -491,7 +496,12 @@ export const LaTeXEditor = forwardRef<LaTeXEditorHandle, LaTeXEditorProps>(
                   const files = imagesFromDataTransfer(dt);
                   if (files.length === 0) return false; // 纯文本粘贴 → 交还 CM，零副作用
                   _event.preventDefault();
-                  void importAndInsert(files);
+                  if (files.length === 1) {
+                    const ctx = precheck();
+                    if (ctx) setPasteImage({ file: files[0]!, ctx });
+                  } else {
+                    void importAndInsert(files);
+                  }
                   return true;
                 },
               }),
@@ -592,6 +602,13 @@ export const LaTeXEditor = forwardRef<LaTeXEditorHandle, LaTeXEditorProps>(
         className={bracketMatchOn ? "latex-editor" : "latex-editor no-bracket-match"}
         style={{ height }}
       >
+        {pasteImage && <PasteImageDialog file={pasteImage.file} ctx={pasteImage.ctx}
+          onClose={() => setPasteImage(null)}
+          onInsert={(options) => {
+            setPasteImage(null);
+            void importAndInsert([pasteImage.file], options, pasteImage.ctx);
+          }}
+        />}
         <CodeMirror
           ref={cmRef}
           value={value}

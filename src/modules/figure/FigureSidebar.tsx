@@ -11,8 +11,8 @@ import { pickImagesToCanvas } from "./figureImport";
 import FigureDropZone from "./FigureDropZone";
 import { generateSubfigure, generateComposite } from "./figureGen";
 import { hasPackage, SUBCAPTION_SNIPPET, insertBeforeDocument } from "@/core/preamble";
-import { parentOf, notify, useProjectStore } from "@/project/useProject";
-import { joinAbs, relativePath, slugify } from "@/editor/image/pathUtils";
+import { notify, useProjectStore } from "@/project/useProject";
+import { graphicsBaseDir, joinAbs, relativePath, slugify } from "@/editor/image/pathUtils";
 import type { ImportImageResult } from "@/types/project";
 import { loadCellImage, composeFigure, DEFAULT_COMPOSE_WIDTH } from "./figureCompose";
 import { renderCaption, type RenderedCaption } from "./captionRender";
@@ -138,7 +138,7 @@ export default function FigureSidebar() {
       return;
     }
     const imageDir = project.tree?.imageDir?.trim() || "figures";
-    const texDir = parentOf(targetTex);
+    const texDir = graphicsBaseDir(root, project.tree?.mainFile);
 
     // 1) 计算每格拟落盘文件名，并检测 figures/ 下是否已存在同名文件
     const intended: { index: number; name: string }[] = [];
@@ -241,7 +241,7 @@ export default function FigureSidebar() {
       return;
     }
     const imageDir = project.tree?.imageDir?.trim() || "figures";
-    const texDir = parentOf(targetTex);
+    const texDir = graphicsBaseDir(root, project.tree?.mainFile);
 
     // 1) 预取所有图（同源缓存；PDF 取首页），合成到白底 canvas
     const images = new Map<number, CanvasImageSource>();
@@ -359,11 +359,11 @@ export default function FigureSidebar() {
     const project = useProjectStore.getState();
     const root = project.root;
     const imageDir = project.tree?.imageDir?.trim() || "figures";
-    const texDir = targetTex ? parentOf(targetTex) : "";
     if (!root || !targetTex) {
       notify("缺少项目根或目标 .tex，无法生成", "err");
       return;
     }
+    const texDir = graphicsBaseDir(root, project.tree?.mainFile);
     await doGenerate(map, root, imageDir, texDir, targetTex);
   };
 
